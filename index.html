@@ -173,7 +173,7 @@ const S={
   empty:{textAlign:"center",padding:"50px 16px",color:"#a0856e",display:"flex",flexDirection:"column",alignItems:"center",gap:12},
   detailWrap:{display:"flex",gap:20,flexWrap:"wrap"},
   detailImgPanel:{width:"100%",maxWidth:320},
-  detailImgBox:{width:"100%",aspectRatio:"4/3",borderRadius:12,overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 4px 16px rgba(0,0,0,.15)"},
+  detailImgBox:{width:"100%",aspectRatio:"4/3",borderRadius:12,overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 4px 16px rgba(0,0,0,.15)",cursor:"zoom-in",position:"relative"},
   detailImgEl:{width:"100%",height:"100%",objectFit:"contain"},
   imgToggle:{display:"flex",gap:8,marginTop:8},
   imgTogBtn:{flex:1,padding:"9px 0",border:"2px solid #D7CCC8",borderRadius:8,fontSize:13,cursor:"pointer",background:"#fff",fontWeight:600},
@@ -286,7 +286,7 @@ function PacketForm({form,f,isEdit,onSave,onCancel,handleImage,saving}){
       h("div",{style:S.formSec},
         h("div",{style:S.formSecTitle},"Dados"),
         h("div",{style:S.formRow2},
-          groupA&&h(FL,{label:"Marca de Café"},h(ComboSelect,{value:form.marcaCafe,onChange:v=>f("marcaCafe",v),options:MARCAS_CAFE,placeholder:"Selecionar marca"})),
+          (groupA||(form.subcat==="Marca de Café"&&!isSnl))&&h(FL,{label:"Marca de Café"},h(ComboSelect,{value:form.marcaCafe,onChange:v=>f("marcaCafe",v),options:MARCAS_CAFE,placeholder:"Selecionar marca"})),
           (!groupA&&!isSnl)&&h(FL,{label:"País"},h("input",{style:S.inp,value:form.pais,onChange:e=>f("pais",e.target.value),placeholder:"ex: Portugal"})),
           snlHasPais&&h(FL,{label:"País de Origem"},h("input",{style:S.inp,value:form.pais,onChange:e=>f("pais",e.target.value),placeholder:"ex: EUA, França…"})),
           (groupA&&form.subcat==="Import/Export")&&h(FL,{label:"País de Origem"},h("input",{style:S.inp,value:form.pais,onChange:e=>f("pais",e.target.value),placeholder:"ex: EUA, França…"})),
@@ -346,9 +346,10 @@ function DetailView({packet,imageFlip,setImageFlip,onEdit,onDelete,onSerieClick}
   ].filter(Boolean);
   return h("div",{style:S.detailWrap},
     h("div",{style:S.detailImgPanel},
-      h("div",{style:{...S.detailImgBox,background:img?"#111":"#F5F5F5"}},
-        img?h("img",{src:img,alt:imageFlip,style:{...S.detailImgEl,cursor:"zoom-in"},onClick:()=>window.openLightbox(img)}):h("span",{style:{fontSize:56}},"🍬")
+      h("div",{style:{...S.detailImgBox,background:img?"#111":"#F5F5F5"},onClick:()=>img&&window.openLightbox(img)},
+        img?h("img",{src:img,alt:imageFlip,style:{...S.detailImgEl,pointerEvents:"none"}}):h("span",{style:{fontSize:56}},"🍬")
       ),
+      img&&h("div",{style:{textAlign:"center",marginTop:4,fontSize:11,color:"#BCAAA4"}},"🔍 Toque para ampliar"),
       h("div",{style:S.imgToggle},
         h("button",{style:{...S.imgTogBtn,...(imageFlip==="frente"?{background:color,color:"#fff"}:{})},onClick:()=>setImageFlip("frente")},"Frente"),
         h("button",{style:{...S.imgTogBtn,...(imageFlip==="verso"?{background:color,color:"#fff"}:{})},onClick:()=>setImageFlip("verso")},"Verso")
