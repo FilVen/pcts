@@ -12,7 +12,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const firebaseConfig = {
@@ -26,6 +26,15 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db   = getFirestore(app);
+
+// Enable offline persistence
+enableIndexedDbPersistence(db).catch(err => {
+  if (err.code === 'failed-precondition') {
+    console.warn('Offline persistence only works in one tab at a time.');
+  } else if (err.code === 'unimplemented') {
+    console.warn('This browser does not support offline persistence.');
+  }
+});
 const auth = getAuth(app);
 const provider = new GoogleAuthProvider();
 
@@ -34,6 +43,9 @@ window._firebase = {
   add: (data) => addDoc(collection(db, "packets"), data),
   upd: (id, data) => updateDoc(doc(db, "packets", id), data),
   del: (id) => deleteDoc(doc(db, "packets", id)),
+  getLists: () => collection(db, "listas"),
+  addToList: (tipo, valor) => addDoc(collection(db, "listas"), {tipo, valor, ts: Date.now()}),
+  onListsSnapshot: (cb) => onSnapshot(collection(db, "listas"), cb),
   onSnapshot,
   signIn: () => signInWithPopup(auth, provider),
   signOut: () => signOut(auth),
@@ -41,6 +53,33 @@ window._firebase = {
 };
 window._firebaseReady = true;
 window.dispatchEvent(new Event("firebaseReady"));
+
+// Migration: rename Hotéis -> Hotelaria in all packets
+window._migrateHoteis = async function(){
+  const {getDocs, writeBatch, doc} = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
+  const snap = await getDocs(collection(db, "packets"));
+  const batch = writeBatch(db);
+  let count = 0;
+  snap.docs.forEach(d => {
+    if(d.data().tipo === "Hotéis") {
+      batch.update(doc(db, "packets", d.id), {tipo: "Hotelaria"});
+      count++;
+    }
+  });
+  if(count > 0) await batch.commit();
+  console.log("Migrated " + count + " packets from Hotéis to Hotelaria");
+  return count;
+};
+
+// Timeout — show error if not connected after 10 seconds
+setTimeout(()=>{
+  const loading=document.getElementById("loading");
+  if(loading&&loading.style.display!=="none"){
+    document.getElementById("loading-msg").textContent="Não foi possível ligar. Verifique a ligação à internet.";
+    document.getElementById("loading-spin").style.display="none";
+    document.getElementById("loading-retry").style.display="block";
+  }
+},10000);
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -98,24 +137,24 @@ const GRUPOS={
   "Adoçantes":    {group:"A",color:"#6A1B9A",light:"#F3E5F5"},
   "Comp. Aéreas": {group:"B",color:"#0D47A1",light:"#E3F2FD"},
   "Mc Donalds":   {group:"B",color:"#E65100",light:"#FFF8E1"},
-  "Hotéis":       {group:"B",color:"#1B5E20",light:"#E8F5E9"},
+  "Hotelaria":       {group:"B",color:"#1B5E20",light:"#E8F5E9"},
   "Sweet'n Low":  {group:"B",color:"#C2185B",light:"#FCE4EC"},
 };
 const SUBCATS={
   "Séries":      ["Marca de Café","Embaladora","PortSugar","Encontros","Numeradas","Import/Export"],
   "Individuais": ["Marca de Café","Embaladora","PortSugar","Encontros","Import/Export"],
-  "Adoçantes":   ["Marca de Café","Embaladora","PortSugar","Encontros","Import/Export"],
-  "Hotéis":      ["Marca de Café","Embaladora","Import/Export"],
+  "Adoçantes":   ["Marca de Café","Embaladora","PortSugar","Encontros","Import/Export","Hotelaria","Companhias Aéreas"],
+  "Hotelaria":      ["Marca de Café","Embaladora","Import/Export","Casinos","Outros"],
   "Comp. Aéreas":[],
   "Mc Donalds":  [],
   "Sweet'n Low": ["Séries","Individuais - Hotéis Portugal","Individuais - Hotéis Outros Países","Individuais - Publicidade","Individuais - Comerciais"],
 };
 const GENEROS=["Pacote","Stick","Envelope","Outro"];
-const EIXOS=["Invertido","Normal","Outro"];
+const EIXOS=["Vertical","Vertical Invert","Vertical-Horizontal Drt","Vertical-Horizontal Esq","Horizontal","Horizontal Invert","Horizontal-Vertical Drt","Horizontal-Vertical Esq"];
 const FECHOS=["Picotado","Estriado","Colado","Outro"];
 const SNL_IMG="data:image/jpeg;base64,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";
-const ICONS={"Séries":"📚","Individuais":"🏷️","Adoçantes":"🟣","Comp. Aéreas":"✈️","Mc Donalds":"🍟","Hotéis":"🏨","Sweet'n Low":null};
-const SUBCAT_COLORS={"Marca de Café":"#C62828","Embaladora":"#1565C0","PortSugar":"#6A1B9A","Encontros":"#00695C","Numeradas":"#E65100","Import/Export":"#2E7D32","Séries":"#E65100","Individuais - Hotéis Portugal":"#1B5E20","Individuais - Hotéis Outros Países":"#2E7D32","Individuais - Publicidade":"#6A1B9A","Individuais - Comerciais":"#C2185B"};
+const ICONS={"Séries":"📚","Individuais":"🏷️","Adoçantes":"🟣","Comp. Aéreas":"✈️","Mc Donalds":"🍟","Hotelaria":"🏨","Sweet'n Low":null};
+const SUBCAT_COLORS={"Marca de Café":"#C62828","Embaladora":"#1565C0","PortSugar":"#6A1B9A","Encontros":"#00695C","Numeradas":"#E65100","Import/Export":"#2E7D32","Séries":"#E65100","Individuais - Hotéis Portugal":"#1B5E20","Individuais - Hotéis Outros Países":"#2E7D32","Individuais - Publicidade":"#6A1B9A","Individuais - Comerciais":"#C2185B","Hotelaria":"#1B5E20","Companhias Aéreas":"#0D47A1","Casinos":"#F57F17","Outros":"#78909C"};
 
 const EMBALADORAS=["","A CASTRO GANDRA E GANDRA, LDA.","A MARTINS E MARTINS","AC - EMBALADORA DE GÉNEROS ALIMENTÍCIOS","AÇUESTE","AÇUNORTE - EMBAL. DE AÇÚCAR E CAFÉS, LDA.","ALCANTARA - REFINARIAS DE AÇÚCARES","ARMAZÉNS RIBATEJO","ARMAZÉNS RODRIGUES (IRMÃOS) E COMP., SARL","C. EMÍLIO GOMES PAIS","C. EMÍLIO PAIS","COANCIPA","CONFEITARIA CENTRAL","DIDIER E QUEIRÓZ","DISFALA","EAL","EMILIO PAIS E FILHO, LDA.","EMPACOTAL","EURO SUCRE","EURO-AÇÚCAR","FÁBRICA ÁGUIA","FÁBRICA DE EMPACOTAMENTO AUTOMÁTICO DE COIMBRA DE HEITOR DA COSTA","FÁBRICA DE SANTA CLARA","GUIMARÃES CARDOSO E COMP., LDA","HINTON","ISLENA","J. H. ORNELAS & COMP. SUC., LDA","J. SALLES CALDEIRA, LDA.","JOSÉ DA SILVA GAMA, & CA. LDA.","JOSÉ HENRIQUES & CIA., LDA.","LUSITECA","PERFEITO LN. SILVA","PINGUINHA DOS SANTOS E ALVES, LDA.","PRODUTOS ALIMENTARES JACARANDÁ, LDA.","RAR - REFINARIAS DE AÇÚCAR REUNIDAS","REFINARIA ANGOLA","REFINARIA DO INTENDENTE","REFINARIA DO ULTRAMAR","S. D. PACK - EMBALAGENS, LDA.","SABE - SEVERIM JOSÉ DE BRITO E COMP. LDA.","SEMPA","SIDUL - SOC. IND. DO ULTRAMAR","SIMÕES E FILHOS","SINAGA","SOCIEDADE COMERCIAL SAS, LDA.","SOINCAL","SOLNAVE","SORES","SUGAPACK","TEMPAL","TOMO","TRÊZCAMPOS","VILARINHO E SOBRINHO, LDA.","VILLARINHO E RICARDO, SARL.","S/ REGISTO DE EMBALADORA"];
 
@@ -126,11 +165,11 @@ function subcatsFor(t){return SUBCATS[t]||[];}
 function makeId(tipo,seq,ma,subcat){
   const snlSubPre={"Séries":"SNL-S","Individuais - Hotéis Portugal":"SNL-HP","Individuais - Hotéis Outros Países":"SNL-HO","Individuais - Publicidade":"SNL-PUB","Individuais - Comerciais":"SNL-COM"};
   if(tipo==="Sweet'n Low") return (snlSubPre[subcat]||"SNL")+String(seq).padStart(3,"0")+"_"+(ma||"0124");
-  const p={"Séries":"S","Individuais":"I","Adoçantes":"A","Comp. Aéreas":"CA","Mc Donalds":"MC","Hotéis":"HT"}[tipo]||"X";
+  const p={"Séries":"S","Individuais":"I","Adoçantes":"A","Comp. Aéreas":"CA","Mc Donalds":"MC","Hotelaria":"HT"}[tipo]||"X";
   return p+String(seq).padStart(3,"0")+"_"+(ma||"0124");
 }
 function emptyForm(tipo,subcat){
-  return {id:"",tipo:tipo||"Séries",subcat:subcat||(subcatsFor(tipo||"Séries")[0]||""),nome:"",marcaCafe:"",embaladora:"",impressor:"",nrPacotes:"",dimensoes:"80mm x 40mm",peso:"",genero:"Pacote",eixo:"Invertido",fecho:"Picotado",imagemFrente:null,imagemVerso:null,pais:"",observacoes:"",serieId:""};
+  return {id:"",tipo:tipo||"Séries",subcat:subcat||(subcatsFor(tipo||"Séries")[0]||""),nome:"",marcaCafe:"",embaladora:"",impressor:"",nrPacotes:"",dimensoes:"80mm x 40mm",peso:"",genero:"Pacote",eixo:"Vertical",fecho:"Picotado",imagemFrente:null,imagemVerso:null,pais:"",observacoes:"",serieId:"",anoSaida:""};
 }
 
 // ── STYLES ───────────────────────────────────────────────────────────────────
@@ -231,6 +270,59 @@ function ComboSelect({value,onChange,options,placeholder}){
     h("option",{value:"__outro__"},"Outra (escrever)…")
   );
 }
+
+// ── DYNAMIC COMBO ────────────────────────────────────────────────────────────
+function DynamicCombo({value,onChange,staticOptions,customOptions,placeholder,tipo}){
+  const [mode,setMode]=useState("select");
+  const [newVal,setNewVal]=useState("");
+  const [saving,setSaving]=useState(false);
+
+  const allStatic=staticOptions||[];
+  const allCustom=customOptions||[];
+  const combined=[...new Set([...allCustom])].sort();
+
+  const saveNew=async()=>{
+    const v=newVal.trim();
+    if(!v) return;
+    setSaving(true);
+    try{
+      await window._firebase.addToList(tipo,v);
+      onChange(v);
+      setNewVal("");
+      setMode("select");
+    }catch(e){ alert("Erro ao guardar: "+e.message); }
+    setSaving(false);
+  };
+
+  if(mode==="new"){
+    return h("div",{style:{display:"flex",flexDirection:"column",gap:6}},
+      h("div",{style:{display:"flex",gap:6}},
+        h("input",{style:{...S.inp,flex:1},value:newVal,onChange:e=>setNewVal(e.target.value),
+          placeholder:"Escreva o novo valor…",
+          onKeyDown:e=>e.key==="Enter"&&saveNew(),autoFocus:true}),
+        h("button",{style:{...S.cancelSmall,background:"#E8F5E9",color:"#2E7D32",border:"1px solid #A5D6A7"},
+          onClick:saveNew,disabled:saving},saving?"…":"✓"),
+        h("button",{style:S.cancelSmall,onClick:()=>{setMode("select");setNewVal("");}},"✕")
+      ),
+      h("div",{style:{fontSize:11,color:"#8D6E63",marginTop:2}},"Prima ✓ para guardar e reutilizar no futuro")
+    );
+  }
+
+  return h("select",{style:S.inp,value,onChange:e=>{
+    if(e.target.value==="__novo__") setMode("new");
+    else onChange(e.target.value);
+  }},
+    h("option",{value:""},"— "+placeholder+" —"),
+    h("option",{value:"__novo__"},"✚ Adicionar novo…"),
+    combined.length>0&&h("optgroup",{key:"grp",label:"★ Os meus registos"},
+      combined.map(o=>h("option",{key:"c_"+o,value:o},o))
+    ),
+    allStatic.filter(o=>o).length>0&&h("optgroup",{key:"grp2",label:"── Lista completa ──"},
+      allStatic.filter(o=>o).map(o=>h("option",{key:"s_"+o,value:o},o))
+    )
+  );
+}
+
 function ImgUpload({side,img,onChange,onRemove}){
   const lbl=side==="frente"?"Frente":"Verso";
   const camRef=useRef();
@@ -256,7 +348,7 @@ function ImgUpload({side,img,onChange,onRemove}){
 }
 
 // ── FORM ─────────────────────────────────────────────────────────────────────
-function PacketForm({form,f,isEdit,onSave,onCancel,handleImage,saving}){
+function PacketForm({form,f,isEdit,onSave,onCancel,handleImage,saving,customEmbaladoras,customMarcas,customImpressores}){
   const subs=subcatsFor(form.tipo);
   const groupA=GRUPOS[form.tipo]?.group==="A";
   const isSnl=form.tipo==="Sweet'n Low";
@@ -289,14 +381,20 @@ function PacketForm({form,f,isEdit,onSave,onCancel,handleImage,saving}){
       h("div",{style:S.formSec},
         h("div",{style:S.formSecTitle},"Dados"),
         h("div",{style:S.formRow2},
-          (groupA||(form.subcat==="Marca de Café"&&!isSnl))&&h(FL,{label:"Marca de Café"},h(ComboSelect,{value:form.marcaCafe,onChange:v=>f("marcaCafe",v),options:MARCAS_CAFE,placeholder:"Selecionar marca"})),
+          (groupA||(form.subcat==="Marca de Café"&&!isSnl)||["Casinos","Outros"].includes(form.subcat))&&h(FL,{label:"Marca de Café"},h(DynamicCombo,{value:form.marcaCafe,onChange:v=>f("marcaCafe",v),staticOptions:MARCAS_CAFE,customOptions:customMarcas,placeholder:"Selecionar marca",tipo:"marca"})),
           (!groupA&&!isSnl)&&h(FL,{label:"País"},h("input",{style:S.inp,value:form.pais,onChange:e=>f("pais",e.target.value),placeholder:"ex: Portugal"})),
           snlHasPais&&h(FL,{label:"País de Origem"},h("input",{style:S.inp,value:form.pais,onChange:e=>f("pais",e.target.value),placeholder:"ex: EUA, França…"})),
           (groupA&&form.subcat==="Import/Export")&&h(FL,{label:"País de Origem"},h("input",{style:S.inp,value:form.pais,onChange:e=>f("pais",e.target.value),placeholder:"ex: EUA, França…"})),
-          h(FL,{label:"Embaladora"},h(ComboSelect,{value:form.embaladora,onChange:v=>f("embaladora",v),options:EMBALADORAS,placeholder:"Selecionar embaladora"})),
-          h(FL,{label:"Impressor"},h("input",{style:S.inp,value:form.impressor,onChange:e=>f("impressor",e.target.value),placeholder:"ex: emba"})),
+          (form.tipo==="Adoçantes"&&["Hotelaria","Companhias Aéreas"].includes(form.subcat))&&h(FL,{label:"País"},h("input",{style:S.inp,value:form.pais,onChange:e=>f("pais",e.target.value),placeholder:"ex: Portugal, França…"})),
+          h(FL,{label:"Embaladora"},h(DynamicCombo,{value:form.embaladora,onChange:v=>f("embaladora",v),staticOptions:EMBALADORAS,customOptions:customEmbaladoras,placeholder:"Selecionar embaladora",tipo:"embaladora"})),
+          h(FL,{label:"Impressor"},h(DynamicCombo,{value:form.impressor,onChange:v=>f("impressor",v),staticOptions:[],customOptions:customImpressores,placeholder:"Selecionar impressor",tipo:"impressor"})),
           isSeries&&h(FL,{label:"Nº Pacotes"},h("input",{style:S.inp,value:form.nrPacotes,onChange:e=>f("nrPacotes",e.target.value),placeholder:"ex: 3"})),
+
           h(FL,{label:"Dimensões"},h("input",{style:S.inp,value:form.dimensoes,onChange:e=>f("dimensoes",e.target.value),placeholder:"80mm x 40mm"})),
+          h(FL,{label:"Ano de Saída"},h("select",{style:S.inp,value:form.anoSaida||"",onChange:e=>f("anoSaida",e.target.value)},
+            h("option",{value:""},"— Desconhecido —"),
+            ...Array.from({length:80},(_,i)=>(new Date().getFullYear()-i)).map(y=>h("option",{key:y,value:String(y)},String(y)))
+          )),
           !isSeries&&h(FL,{label:"Peso"},h("input",{style:S.inp,value:form.peso,onChange:e=>f("peso",e.target.value),placeholder:"ex: 7/8g"}))
         )
       ),
@@ -345,6 +443,7 @@ function DetailView({packet,imageFlip,setImageFlip,onEdit,onDelete,onSerieClick}
     packet.nrPacotes&&["Nº Pacotes",packet.nrPacotes],
     packet.dimensoes&&["Dimensões",packet.dimensoes],
     packet.peso&&["Peso",packet.peso],
+    packet.anoSaida&&["Ano de Saída",packet.anoSaida],
     ["Género",packet.genero],["Eixo Rotação",packet.eixo],["Fecho",packet.fecho],
   ].filter(Boolean);
   return h("div",{style:S.detailWrap},
@@ -386,16 +485,96 @@ function DetailView({packet,imageFlip,setImageFlip,onEdit,onDelete,onSerieClick}
 
 
 
+
+// ── COMPARE TABLE ────────────────────────────────────────────────────────────
+function CompareTable({packets,onPacketClick}){
+  const COLS=3;
+  const rows=[];
+  for(let i=0;i<packets.length;i+=COLS) rows.push(packets.slice(i,i+COLS));
+
+  const fields=[
+    ["ID","id"],["Nome","nome"],["Marca de Café","marcaCafe"],["País","pais"],
+    ["Embaladora","embaladora"],["Impressor","impressor"],["Nº Pacotes","nrPacotes"],
+    ["Dimensões","dimensoes"],["Peso","peso"],["Ano de Saída","anoSaida"],
+    ["Género","genero"],["Eixo Rotação","eixo"],["Fecho","fecho"],["Série","serieId"],["Observações","observacoes"],
+  ];
+
+  const cellStyle={border:"1px solid #E0D6D0",padding:"5px 8px",fontSize:12,color:"#4E342E",verticalAlign:"top",wordBreak:"break-word"};
+  const labelStyle={border:"1px solid #E0D6D0",padding:"5px 8px",fontSize:11,color:"#8D6E63",fontWeight:600,textAlign:"right",background:"#FFF8F5",whiteSpace:"nowrap",verticalAlign:"middle"};
+  const headerStyle={border:"1px solid #E0D6D0",padding:"6px 10px",fontSize:11,fontWeight:700,color:"#3E2723",background:"#EFEBE9",textAlign:"center"};
+
+  return h("div",{style:{overflowX:"auto"}},
+    rows.map((rowPkts,ri)=>{
+      // Find which fields have at least one non-empty value in this row
+      const activeFields=fields.filter(([,k])=>rowPkts.some(p=>p[k]));
+
+      return h("div",{key:ri,style:{marginBottom:32}},
+        h("table",{style:{width:"100%",borderCollapse:"collapse",tableLayout:"fixed",background:"#fff",boxShadow:"0 2px 12px rgba(0,0,0,.08)",borderRadius:10,overflow:"hidden"}},
+          // Images row
+          h("thead",null,
+            h("tr",null,
+              h("th",{style:{...headerStyle,width:"12%"}},""),
+              rowPkts.map(p=>{
+                const img=p.imagemFrente;
+                const imgV=p.imagemVerso;
+                return h("th",{key:p._fireId||p.id,style:{...headerStyle,width:(88/COLS)+"%",cursor:"pointer",padding:0},onClick:()=>onPacketClick(p)},
+                  h("div",{style:{display:"flex",gap:2,justifyContent:"center",padding:8}},
+                    img&&h("img",{src:img,alt:"F",style:{height:110,maxWidth:"48%",objectFit:"contain",borderRadius:4,cursor:"zoom-in"},onClick:e=>{e.stopPropagation();window.openLightbox(img);}}),
+                    imgV&&h("img",{src:imgV,alt:"V",style:{height:110,maxWidth:"48%",objectFit:"contain",borderRadius:4,cursor:"zoom-in"},onClick:e=>{e.stopPropagation();window.openLightbox(imgV);}}),
+                    !img&&!imgV&&h("div",{style:{height:80,display:"flex",alignItems:"center",justifyContent:"center",fontSize:36}},"🍬")
+                  )
+                );
+              }),
+              // Empty cells if less than COLS
+              Array.from({length:COLS-rowPkts.length}).map((_,i)=>h("th",{key:"e"+i,style:{...headerStyle}},""))
+            )
+          ),
+          h("tbody",null,
+            // Ref row
+            h("tr",null,
+              h("td",{style:labelStyle},"Refª."),
+              rowPkts.map(p=>h("td",{key:p._fireId||p.id,style:{...cellStyle,fontWeight:"bold",fontFamily:"monospace",fontSize:11,cursor:"pointer",color:GRUPOS[p.tipo]?.color||"#555"},onClick:()=>onPacketClick(p)},p.id)),
+              Array.from({length:COLS-rowPkts.length}).map((_,i)=>h("td",{key:"e"+i,style:cellStyle},""))
+            ),
+            // Data fields — only show rows with data
+            activeFields.map(([label,key])=>
+              h("tr",{key:key},
+                h("td",{style:labelStyle},label),
+                rowPkts.map(p=>h("td",{key:p._fireId||p.id,style:{...cellStyle,...(key==="observacoes"?{fontStyle:"italic",color:"#8D6E63"}:{})}},p[key]||"—")),
+                Array.from({length:COLS-rowPkts.length}).map((_,i)=>h("td",{key:"e"+i,style:cellStyle},""))
+              )
+            )
+          )
+        )
+      );
+    })
+  );
+}
+
 // ── DASHBOARD ────────────────────────────────────────────────────────────────
-function DashboardView({packets}){
+function DashboardView({packets,onPacketClick}){
+  const [dashSearch,setDashSearch]=useState("");
+  const [filterTipo,setFilterTipo]=useState("");
+  const [filterSubcat,setFilterSubcat]=useState("");
+
+  const tipos=Object.keys(GRUPOS);
+  const subcats=filterTipo?subcatsFor(filterTipo):[];
+
+  const filtered=packets.filter(p=>{
+    const q=dashSearch.toLowerCase();
+    return (!filterTipo||p.tipo===filterTipo)
+      &&(!filterSubcat||p.subcat===filterSubcat)
+      &&(!q||[p.id,p.nome,p.marcaCafe||"",p.embaladora||"",p.pais||""].some(v=>(v||"").toLowerCase().includes(q)));
+  });
+
   useEffect(()=>{
-    const total=packets.length;
+    const total=filtered.length;
     if(total===0) return;
 
     // Chart 1: por Tipo (donut)
     const tipoCount={};
-    packets.forEach(p=>{ tipoCount[p.tipo]=(tipoCount[p.tipo]||0)+1; });
-    const tipoColors={"Séries":"#E65100","Individuais":"#BF360C","Adoçantes":"#6A1B9A","Comp. Aéreas":"#0D47A1","Mc Donalds":"#F57F17","Hotéis":"#1B5E20","Sweet'n Low":"#C2185B"};
+    filtered.forEach(p=>{ tipoCount[p.tipo]=(tipoCount[p.tipo]||0)+1; });
+    const tipoColors={"Séries":"#E65100","Individuais":"#BF360C","Adoçantes":"#6A1B9A","Comp. Aéreas":"#0D47A1","Mc Donalds":"#F57F17","Hotelaria":"#1B5E20","Sweet'n Low":"#C2185B"};
     const c1=document.getElementById("chart-tipo");
     if(c1){
       if(c1._chart) c1._chart.destroy();
@@ -404,7 +583,7 @@ function DashboardView({packets}){
 
     // Chart 2: por Subcategoria (bar)
     const subCount={};
-    packets.forEach(p=>{ if(p.subcat){const k=p.tipo+" › "+p.subcat; subCount[k]=(subCount[k]||0)+1;} });
+    filtered.forEach(p=>{ if(p.subcat){const k=p.tipo+" › "+p.subcat; subCount[k]=(subCount[k]||0)+1;} });
     const sorted=Object.entries(subCount).sort((a,b)=>b[1]-a[1]).slice(0,12);
     const c2=document.getElementById("chart-sub");
     if(c2){
@@ -414,7 +593,7 @@ function DashboardView({packets}){
 
     // Chart 3: por Género (bar)
     const genCount={};
-    packets.forEach(p=>{ genCount[p.genero]=(genCount[p.genero]||0)+1; });
+    filtered.forEach(p=>{ genCount[p.genero]=(genCount[p.genero]||0)+1; });
     const genColors=["#E65100","#1565C0","#2E7D32","#6A1B9A"];
     const c3=document.getElementById("chart-genero");
     if(c3){
@@ -424,7 +603,7 @@ function DashboardView({packets}){
 
     // Chart 4: por Fecho (pie)
     const fechoCount={};
-    packets.forEach(p=>{ fechoCount[p.fecho]=(fechoCount[p.fecho]||0)+1; });
+    filtered.forEach(p=>{ fechoCount[p.fecho]=(fechoCount[p.fecho]||0)+1; });
     const fechoColors=["#0D47A1","#C62828","#2E7D32","#E65100"];
     const c4=document.getElementById("chart-fecho");
     if(c4){
@@ -434,19 +613,35 @@ function DashboardView({packets}){
 
   },[packets]);
 
-  const total=packets.length;
-  const tipos=Object.keys({"Séries":1,"Individuais":1,"Adoçantes":1,"Comp. Aéreas":1,"Mc Donalds":1,"Hotéis":1,"Sweet'n Low":1});
+  const total=filtered.length;
   const tipoCount={};
-  packets.forEach(p=>{ tipoCount[p.tipo]=(tipoCount[p.tipo]||0)+1; });
-
-  if(total===0) return h("div",{style:{textAlign:"center",padding:"60px 20px",color:"#a0856e"}},
-    h("div",{style:{fontSize:48}},"📊"),
-    h("div",{style:{fontSize:18,marginTop:12}},"Sem dados ainda"),
-    h("div",{style:{fontSize:13,marginTop:6,color:"#bbb"}},"Adicione pacotes para ver os gráficos")
-  );
+  filtered.forEach(p=>{ tipoCount[p.tipo]=(tipoCount[p.tipo]||0)+1; });
 
   return h("div",null,
-    h("div",{style:{fontSize:11,letterSpacing:3,textTransform:"uppercase",color:"#8D6E63",marginBottom:16,fontWeight:600}},"Dashboard · Estatísticas"),
+    h("div",{style:{fontSize:11,letterSpacing:3,textTransform:"uppercase",color:"#8D6E63",marginBottom:12,fontWeight:600}},"Dashboard · Estatísticas"),
+
+    // Search bar
+    h("div",{style:{background:"#fff",borderRadius:12,padding:"14px 16px",boxShadow:"0 2px 8px rgba(0,0,0,.07)",marginBottom:16,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}},
+      h("div",{style:{position:"relative",flex:"1 1 180px"}},
+        h("span",{style:{position:"absolute",left:9,top:"50%",transform:"translateY(-50%)",opacity:.5}},"🔍"),
+        h("input",{style:{...S.inp,paddingLeft:30},placeholder:"Pesquisar por nome, ID, marca, embaladora…",value:dashSearch,onChange:e=>setDashSearch(e.target.value)}),
+        dashSearch&&h("button",{style:{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",background:"none",border:"none",cursor:"pointer",fontSize:13,color:"#999"},onClick:()=>setDashSearch("")},"✕")
+      ),
+      h("select",{style:{...S.inp,flex:"0 1 160px"},value:filterTipo,onChange:e=>{setFilterTipo(e.target.value);setFilterSubcat("");}},
+        h("option",{value:""},"Todos os tipos"),
+        tipos.map(t=>h("option",{key:t,value:t},t))
+      ),
+      subcats.length>0&&h("select",{style:{...S.inp,flex:"0 1 160px"},value:filterSubcat,onChange:e=>setFilterSubcat(e.target.value)},
+        h("option",{value:""},"Todas as subcategorias"),
+        subcats.map(s=>h("option",{key:s,value:s},s))
+      ),
+      h("div",{style:{fontSize:13,color:"#8D6E63",whiteSpace:"nowrap"}},total+" resultado"+(total!==1?"s":""))
+    ),
+
+    total===0&&h("div",{style:{textAlign:"center",padding:"40px 20px",color:"#a0856e"}},
+      h("div",{style:{fontSize:44}},"🔍"),
+      h("div",{style:{marginTop:8}},"Nenhum pacote encontrado")
+    ),
 
     // Summary cards
     h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(130px,1fr))",gap:10,marginBottom:24}},
@@ -461,18 +656,24 @@ function DashboardView({packets}){
     ),
 
     // Charts grid
-    h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:16}},
+    total>0&&h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:16,marginBottom:24}},
       h("div",{style:{background:"#fff",borderRadius:14,padding:"16px",boxShadow:"0 2px 10px rgba(0,0,0,.07)"}},h("canvas",{id:"chart-tipo"})),
       h("div",{style:{background:"#fff",borderRadius:14,padding:"16px",boxShadow:"0 2px 10px rgba(0,0,0,.07)"}},h("canvas",{id:"chart-genero"})),
       h("div",{style:{background:"#fff",borderRadius:14,padding:"16px",boxShadow:"0 2px 10px rgba(0,0,0,.07)",gridColumn:"span 2"}},h("canvas",{id:"chart-sub"})),
       h("div",{style:{background:"#fff",borderRadius:14,padding:"16px",boxShadow:"0 2px 10px rgba(0,0,0,.07)"}},h("canvas",{id:"chart-fecho"}))
+    ),
+
+    // Comparison table when searching
+    (dashSearch||filterTipo||filterSubcat)&&total>0&&h("div",null,
+      h("div",{style:{fontSize:11,letterSpacing:2,textTransform:"uppercase",color:"#8D6E63",marginBottom:12,fontWeight:600}},total+" resultado"+(total!==1?"s":"")),
+      h(CompareTable,{packets:filtered,onPacketClick})
     )
   );
 }
 
 // ── SERIE VIEW ───────────────────────────────────────────────────────────────
 function SerieView({serieId,packets,onPacketClick}){
-  const members=packets.filter(p=>p.serieId===serieId);
+  const members=packets.filter(p=>p.serieId===serieId||p.id===serieId);
   const serie=packets.find(p=>p.id===serieId);
   return h("div",null,
     h("div",{style:{background:"linear-gradient(135deg,#FFF3E0,#FFE0B2)",borderRadius:12,padding:"16px 18px",marginBottom:20,borderLeft:"5px solid #E65100"}},
@@ -519,7 +720,11 @@ function App(){
   const [saving,setSaving]=useState(false);
   const [imageFlip,setImageFlip]=useState("frente");
   const [serieFiltro,setSerieFiltro]=useState(null);
+  const [openSeries,setOpenSeries]=useState({});
   const [mainView,setMainView]=useState("home"); // home | dashboard
+  const [customEmbaladoras,setCustomEmbaladoras]=useState([]);
+  const [customMarcas,setCustomMarcas]=useState([]);
+  const [customImpressores,setCustomImpressores]=useState([]);
   const [user,setUser]=useState(null);
   const [authReady,setAuthReady]=useState(false);
   const nextSeq=useRef(1);
@@ -548,6 +753,12 @@ function App(){
             setPackets(docs);
             nextSeq.current=docs.length+10;
             setReady(true);
+          });
+          fb.onListsSnapshot((snap)=>{
+            const all=snap.docs.map(d=>d.data());
+            setCustomEmbaladoras([...new Set(all.filter(x=>x.tipo==="embaladora").map(x=>x.valor))].sort());
+            setCustomMarcas([...new Set(all.filter(x=>x.tipo==="marca").map(x=>x.valor))].sort());
+            setCustomImpressores([...new Set(all.filter(x=>x.tipo==="impressor").map(x=>x.valor))].sort());
           });
         } else {
           // Not logged in — show login screen
@@ -652,9 +863,68 @@ function App(){
   const listPackets=packets.filter(p=>
     p.tipo===activeTipo&&(activeSubcat===""||p.subcat===activeSubcat)&&
     (!search||[p.id,p.nome,p.marcaCafe||""].some(v=>(v||"").toLowerCase().includes(search.toLowerCase())))
-  );
+  ).sort((a,b)=>{
+    const na=(a.nome||a.id||"").toLowerCase();
+    const nb=(b.nome||b.id||"").toLowerCase();
+    return na.localeCompare(nb,"pt");
+  });
   const totalByCat=t=>packets.filter(p=>p.tipo===t).length;
   const totalBySub=(t,s)=>packets.filter(p=>p.tipo===t&&p.subcat===s).length;
+
+  // ─ AGRUPAMENTO DE SÉRIES ─
+  const groupOn=activeTipo==="Séries";
+  const listItems=(()=>{
+    if(!groupOn) return listPackets.map(p=>({p}));
+    const groups={},order=[],rest=[];
+    listPackets.forEach(p=>{
+      const k=(p.serieId||"").trim();
+      if(k){ if(!groups[k]){groups[k]=[];order.push(k);} groups[k].push(p); }
+      else rest.push(p);
+    });
+    const singles=[];
+    rest.forEach(p=>{ if(groups[p.id]) groups[p.id].unshift(p); else singles.push(p); });
+    const items=order.map(k=>{
+      const head=groups[k].find(x=>x.id===k)||packets.find(x=>x.id===k);
+      const label=(head&&head.nome)||groups[k][0].nome||k;
+      return {group:true,key:k,members:groups[k],label};
+    });
+    singles.forEach(p=>items.push({p,label:p.nome||p.id||""}));
+    return items.sort((a,b)=>(a.label||"").toLowerCase().localeCompare((b.label||"").toLowerCase(),"pt"));
+  })();
+
+  const renderGroup=(g)=>{
+    const open=!!openSeries[g.key];
+    const n=g.members.length;
+    return h("div",{key:"g_"+g.key,style:{background:"#fff",borderRadius:12,boxShadow:"0 2px 8px rgba(0,0,0,.07)",overflow:"hidden",borderLeft:"5px solid "+GRUPOS["Séries"].color}},
+      h("div",{style:{padding:"10px 14px",display:"flex",alignItems:"center",gap:12,cursor:"pointer"},onClick:()=>setOpenSeries(o=>({...o,[g.key]:!o[g.key]}))},
+        h("div",{style:{display:"flex",flexShrink:0}},g.members.slice(0,3).map((m,i)=>{
+          const im=m.imagemFrente||m.imagemVerso;
+          return h("div",{key:i,style:{width:34,height:44,borderRadius:5,overflow:"hidden",border:"1px solid #D7CCC8",background:im?"#000":"#FFF3E0",marginLeft:i?-14:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16}},
+            im?h("img",{src:im,alt:"",style:{width:"100%",height:"100%",objectFit:"cover"}}):"🍬");
+        })),
+        h("div",{style:{flex:1,minWidth:0}},
+          h("div",{style:S.rowId},g.key),
+          h("div",{style:S.rowName},g.label)
+        ),
+        h("span",{style:{fontSize:12,background:"#FFF3E0",color:"#E65100",padding:"2px 10px",borderRadius:20,fontWeight:700,whiteSpace:"nowrap"}},n+" pacote"+(n!==1?"s":"")),
+        h("span",{style:{fontSize:16,color:"#8D6E63",display:"inline-block",transform:open?"rotate(180deg)":"none",transition:"transform .15s"}},"▾")
+      ),
+      open&&h("div",{style:{padding:"0 14px 14px",borderTop:"1px solid #F5F5F5"}},
+        h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(90px,1fr))",gap:10,paddingTop:12}},
+          g.members.map((m,i)=>{
+            const im=m.imagemFrente||m.imagemVerso;
+            return h("div",{key:m._fireId||m.id,style:{textAlign:"center",cursor:"pointer"},onClick:()=>goDetail(m)},
+              h("div",{style:{height:70,borderRadius:8,overflow:"hidden",border:"1px solid #E0D6D0",background:im?"#000":"#FFF3E0",display:"flex",alignItems:"center",justifyContent:"center",fontSize:26}},
+                im?h("img",{src:im,alt:"",style:{width:"100%",height:"100%",objectFit:"cover"}}):"🍬"),
+              h("div",{style:{fontSize:11,color:"#5D4037",marginTop:4,fontWeight:600}},(i+1)+" de "+n),
+              h("div",{style:{fontSize:10,color:"#BCAAA4",fontFamily:"monospace",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},m.id)
+            );
+          })
+        ),
+        h("button",{style:{...S.editBtn,marginTop:12},onClick:()=>{setSerieFiltro(g.key);setView("serie");}},"Ver série completa")
+      )
+    );
+  };
 
   // ─ HEADER ─
   const header=h("header",{style:S.header},
@@ -703,7 +973,7 @@ function App(){
       )
     )),
     h("div",{style:{...S.grpLabel,marginTop:24}},h("span",{style:{...S.grpDot,background:"#0D47A1"}}),"Origens Especiais"),
-    h("div",{style:S.tipoGrid},["Comp. Aéreas","Mc Donalds","Hotéis","Sweet'n Low"].map(t=>
+    h("div",{style:S.tipoGrid},["Comp. Aéreas","Mc Donalds","Hotelaria","Sweet'n Low"].map(t=>
       h("div",{key:t,className:"card",style:{...S.tipoCard,borderTop:`4px solid ${GRUPOS[t].color}`,background:GRUPOS[t].light},onClick:()=>goTipo(t)},
         ICONS[t]
           ? h("div",{style:{fontSize:28,marginBottom:6}},ICONS[t])
@@ -744,7 +1014,9 @@ function App(){
       )
     ),
     listPackets.length===0&&h("div",{style:S.empty},h("div",{style:{fontSize:44}},"🫙"),h("div",null,"Nenhum pacote aqui ainda."),h("button",{style:S.addBtn,onClick:openAdd},"Adicionar o primeiro")),
-    h("div",{style:S.listGrid},listPackets.map(p=>{
+    h("div",{style:S.listGrid},listItems.map(item=>{
+      if(item.group) return renderGroup(item);
+      const p=item.p;
       const img=p.imagemFrente||p.imagemVerso;
       const color=SUBCAT_COLORS[p.subcat]||"#888";
       return h("div",{key:p._fireId||p.id,className:"row",style:S.row,onClick:()=>goDetail(p)},
@@ -759,9 +1031,7 @@ function App(){
           )
         ),
         h("div",{style:S.rowRight},
-          p.dimensoes&&h("div",{style:{fontSize:10,color:"#aaa"}},p.dimensoes),
-          p.nrPacotes&&h("div",{style:{fontSize:12,color:"#8D6E63",fontWeight:600}},"×"+p.nrPacotes),
-          p.peso&&h("div",{style:{fontSize:12,color:"#8D6E63",fontWeight:600}},p.peso)
+          p.observacoes&&h("div",{style:{fontSize:10,color:"#8D6E63",fontStyle:"italic",maxWidth:120,textAlign:"right",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},p.observacoes)
         )
       );
     }))
@@ -771,11 +1041,11 @@ function App(){
     header,
     h("main",{style:S.main},
       (view==="home"&&mainView==="home")&&homeView,
-      (view==="home"&&mainView==="dashboard")&&h(DashboardView,{packets}),
+      (view==="home"&&mainView==="dashboard")&&h(DashboardView,{packets,onPacketClick:p=>{goDetail(p);}}),
       view==="subcats"&&subcatView,
       view==="list"&&listView,
       view==="detail"&&selected&&h(DetailView,{packet:selected,imageFlip,setImageFlip,onEdit:()=>openEdit(selected),onDelete:()=>deletePacket(selected._fireId),onSerieClick:(sid)=>{setSerieFiltro(sid);setView("serie");}}),
-      view==="form"&&h(PacketForm,{form,f:ff,isEdit:!!editId,onSave:saveForm,onCancel:()=>setView(editId?"detail":"list"),handleImage,saving}),
+      view==="form"&&h(PacketForm,{form,f:ff,isEdit:!!editId,onSave:saveForm,onCancel:()=>setView(editId?"detail":"list"),handleImage,saving,customEmbaladoras,customMarcas,customImpressores}),
       view==="serie"&&serieFiltro&&h(SerieView,{serieId:serieFiltro,packets,onPacketClick:goDetail})
     ),
     saving&&h("div",{style:S.saving},"☁️ A guardar…"),
